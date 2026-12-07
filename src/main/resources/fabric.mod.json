@@ -31,7 +31,7 @@
     "minecraft": ">=26.3 <26.4",
     "java": ">=25",
     "fabric-api": ">=0.160.5+26.3",
-    "flashback": ">=0.43.4"
+    "flashback": ">=0.50.0"
   },
   "suggests": {
     "modmenu": "*"

@@ -10,6 +10,7 @@ import io.serge.flashbackextras.access.FlashbackExtrasEditorStateAccess;
 import io.serge.flashbackextras.audio.AudioTimelineContext;
 import io.serge.flashbackextras.config.FlashbackExtrasConfig;
 import org.jetbrains.annotations.Nullable;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
@@ -20,25 +21,32 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @Mixin(value = EditorState.class, remap = false)
 public abstract class EditorStateMixin implements FlashbackExtrasEditorStateAccess {
-    @Shadow private volatile transient int lastRealTimeMappingModCount;
-    @Shadow private volatile transient RealTimeMapping realTimeMapping;
-    @Shadow public volatile transient int modCount;
+    @Shadow @Final public transient AtomicInteger modCount;
 
     @Shadow
-    private EditorScene currentScene() {
-        throw new AssertionError();
-    }
+    public abstract long acquireRead();
 
-    @Invoker("updateRealtimeMappingsIfNeeded")
-    protected abstract void flashbackExtras$invokeUpdateRealtimeMappingsIfNeeded();
+    @Shadow
+    public abstract void release(long stamp);
+
+    @Shadow
+    public abstract EditorScene getCurrentScene(long stamp);
+
+    @Invoker("getRealtimeMapping")
+    protected abstract RealTimeMapping flashbackExtras$invokeGetRealtimeMapping(long stamp);
 
     @Override
     public @Nullable RealTimeMapping flashbackExtras$getRealTimeMapping() {
-        this.flashbackExtras$invokeUpdateRealtimeMappingsIfNeeded();
-        return this.realTimeMapping;
+        long stamp = this.acquireRead();
+        try {
+            return this.flashbackExtras$invokeGetRealtimeMapping(stamp);
+        } finally {
+            this.release(stamp);
+        }
     }
 
     @Inject(method = "getFirstAndLastTicksInTracks", at = @At("HEAD"))
@@ -55,16 +63,15 @@ public abstract class EditorStateMixin implements FlashbackExtrasEditorStateAcce
      * @reason Keep realtime mappings continuous between timelapse segments for audio timeline math.
      */
     @Overwrite
-    private void calculateRealtimeMappings() {
-        this.lastRealTimeMappingModCount = this.modCount;
-        this.realTimeMapping = new RealTimeMapping();
+    private RealTimeMapping calculateRealtimeMappings(long stamp) {
+        RealTimeMapping realTimeMapping = new RealTimeMapping(this.modCount.get());
 
         List<KeyframeTrack> applicableTracks = new ArrayList<>();
         int start = -1;
         int end = -1;
         int lastApplicableKeyframe = -1;
 
-        for (KeyframeTrack keyframeTrack : this.currentScene().keyframeTracks) {
+        for (KeyframeTrack keyframeTrack : this.getCurrentScene(stamp).keyframeTracks) {
             if (!keyframeTrack.enabled || keyframeTrack.keyframesByTick.isEmpty()) {
                 continue;
             }
@@ -94,7 +101,7 @@ public abstract class EditorStateMixin implements FlashbackExtrasEditorStateAcce
         }
 
         if (applicableTracks.isEmpty() || start < 0 || end < 0) {
-            return;
+            return realTimeMapping;
         }
 
         float lastSpeed = 1.0f;
@@ -102,7 +109,7 @@ public abstract class EditorStateMixin implements FlashbackExtrasEditorStateAcce
         for (int tick = start; tick <= end; tick++) {
             boolean foundTickrate = false;
             for (KeyframeTrack keyframeTrack : applicableTracks) {
-                KeyframeChange change = keyframeTrack.createKeyframeChange(tick, this.realTimeMapping);
+                KeyframeChange change = keyframeTrack.createKeyframeChange(tick, realTimeMapping);
                 if (!(change instanceof KeyframeChangeTickrate changeTickrate)) {
                     continue;
                 }
@@ -110,78 +117,79 @@ public abstract class EditorStateMixin implements FlashbackExtrasEditorStateAcce
                 float newSpeed = changeTickrate.tickrate() / 20.0f;
                 if (newSpeed != lastSpeed) {
                     lastSpeed = newSpeed;
-                    this.realTimeMapping.addMapping(tick, newSpeed);
+                    realTimeMapping.addMapping(tick, newSpeed);
                 }
                 foundTickrate = true;
                 break;
             }
             if (!foundTickrate && lastSpeed != 1.0f) {
                 lastSpeed = 1.0f;
-                this.realTimeMapping.addMapping(tick, 1.0f);
+                realTimeMapping.addMapping(tick, 1.0f);
             }
         }
 
         if (!FlashbackExtrasConfig.isAudioTimelineFixesEnabled()) {
             for (KeyframeTrack keyframeTrack : applicableTracks) {
-                KeyframeChange change = keyframeTrack.createKeyframeChange(end + 1, this.realTimeMapping);
+                KeyframeChange change = keyframeTrack.createKeyframeChange(end + 1, realTimeMapping);
                 if (!(change instanceof KeyframeChangeTickrate changeTickrate)) {
                     continue;
                 }
 
                 float newSpeed = changeTickrate.tickrate() / 20.0f;
                 if (newSpeed != lastSpeed) {
-                    this.realTimeMapping.addMapping(end + 1, newSpeed);
+                    realTimeMapping.addMapping(end + 1, newSpeed);
                 }
-                return;
+                return realTimeMapping;
             }
 
             for (KeyframeTrack keyframeTrack : applicableTracks) {
                 if (!keyframeTrack.keyframeType.neverApplyLastKeyframe() && keyframeTrack.keyframesByTick.lastKey() == lastApplicableKeyframe) {
-                    KeyframeChange change = keyframeTrack.createKeyframeChange(lastApplicableKeyframe, this.realTimeMapping);
+                    KeyframeChange change = keyframeTrack.createKeyframeChange(lastApplicableKeyframe, realTimeMapping);
                     if (!(change instanceof KeyframeChangeTickrate changeTickrate)) {
                         break;
                     }
 
                     float newSpeed = changeTickrate.tickrate() / 20.0f;
                     if (newSpeed != lastSpeed) {
-                        this.realTimeMapping.addMapping(end + 1, newSpeed);
+                        realTimeMapping.addMapping(end + 1, newSpeed);
                     }
-                    return;
+                    return realTimeMapping;
                 }
             }
 
-            this.realTimeMapping.addMapping(end + 1, 1.0f);
-            return;
+            realTimeMapping.addMapping(end + 1, 1.0f);
+            return realTimeMapping;
         }
 
         for (KeyframeTrack keyframeTrack : applicableTracks) {
-            KeyframeChange change = keyframeTrack.createKeyframeChange(end + 1, this.realTimeMapping);
+            KeyframeChange change = keyframeTrack.createKeyframeChange(end + 1, realTimeMapping);
             if (!(change instanceof KeyframeChangeTickrate changeTickrate)) {
                 continue;
             }
 
             float newSpeed = changeTickrate.tickrate() / 20.0f;
             if (newSpeed != lastSpeed) {
-                this.realTimeMapping.addMapping(end + 1, newSpeed);
+                realTimeMapping.addMapping(end + 1, newSpeed);
             }
-            return;
+            return realTimeMapping;
         }
 
         for (KeyframeTrack keyframeTrack : applicableTracks) {
             if (!keyframeTrack.keyframeType.neverApplyLastKeyframe() && keyframeTrack.keyframesByTick.lastKey() == lastApplicableKeyframe) {
-                KeyframeChange change = keyframeTrack.createKeyframeChange(lastApplicableKeyframe, this.realTimeMapping);
+                KeyframeChange change = keyframeTrack.createKeyframeChange(lastApplicableKeyframe, realTimeMapping);
                 if (!(change instanceof KeyframeChangeTickrate changeTickrate)) {
                     break;
                 }
 
                 float newSpeed = changeTickrate.tickrate() / 20.0f;
                 if (newSpeed != lastSpeed) {
-                    this.realTimeMapping.addMapping(end + 1, newSpeed);
+                    realTimeMapping.addMapping(end + 1, newSpeed);
                 }
-                return;
+                return realTimeMapping;
             }
         }
 
-        this.realTimeMapping.addMapping(end + 1, 1.0f);
+        realTimeMapping.addMapping(end + 1, 1.0f);
+        return realTimeMapping;
     }
 }
