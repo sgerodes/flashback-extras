@@ -102,7 +102,7 @@ public final class FlashbackExtrasConfigScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor guiGraphics, int mouseX, int mouseY, float partialTick) {
+    public void extractRenderState(GuiGraphicsExtractor guiGraphics) {
         int centerX = this.width / 2;
         int panelWidth = 296;
         int panelLeft = centerX - panelWidth / 2;
@@ -116,7 +116,7 @@ public final class FlashbackExtrasConfigScreen extends Screen {
         guiGraphics.fill(panelLeft, panelTop, panelLeft + 1, panelBottom, 0xFF6A6A6A);
         guiGraphics.fill(panelLeft + panelWidth - 1, panelTop, panelLeft + panelWidth, panelBottom, 0xFF6A6A6A);
 
-        super.extractRenderState(guiGraphics, mouseX, mouseY, partialTick);
+        super.extractRenderState(guiGraphics);
 
         guiGraphics.centeredText(this.font, this.title, centerX, 20, 0xFFFFFFFF);
         guiGraphics.centeredText(this.font,

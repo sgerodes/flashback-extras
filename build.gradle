@@ -1,5 +1,5 @@
 plugins {
-    id 'net.fabricmc.fabric-loom' version '1.17-SNAPSHOT'
+    id 'net.fabricmc.fabric-loom' version '1.19.7'
     id 'maven-publish'
 }
 
@@ -21,14 +21,9 @@ repositories {
     mavenLocal()
 }
 
-def flashbackJar = fileTree('../Flashback/build/libs') {
-    include 'flashback-*.jar'
-    exclude 'flashback-*-sources.jar'
-}.files.sort { a, b -> a.name <=> b.name }.last()
-
 def useLocalFlashbackJar = providers.gradleProperty('flashback.useLocalJar')
     .map { it.toBoolean() }
-    .orElse(flashbackJar != null)
+    .orElse(false)
     .get()
 
 dependencies {
@@ -36,20 +31,21 @@ dependencies {
     implementation "net.fabricmc:fabric-loader:${project.loader_version}"
     implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
 
-    compileOnly "maven.modrinth:modmenu:jvjwXH6l"
-    compileOnly files('../Flashback/deps/imgui-binding-1.90.0.jar')
-    compileOnly files('../Flashback/deps/imgui-natives.jar')
+    compileOnly "maven.modrinth:modmenu:${project.modmenu_version_id}"
 
     if (useLocalFlashbackJar) {
-        if (flashbackJar == null) {
-            throw new GradleException('Could not find a built Flashback jar in ../Flashback/build/libs. Build Flashback first or omit -Pflashback.useLocalJar=true.')
+        def flashbackJar = file("../Flashback/build/libs/flashback-${project.flashback_version}.jar")
+        if (!flashbackJar.isFile()) {
+            throw new GradleException("Could not find ${flashbackJar}. Build the matching Flashback checkout first or omit -Pflashback.useLocalJar=true.")
         }
 
         compileOnly files(flashbackJar)
+        compileOnly files('../Flashback/deps/imgui-binding-1.90.0.jar')
         testImplementation files(flashbackJar)
     } else {
-        compileOnly "maven.modrinth:flashback:${project.flashback_version}"
-        testImplementation "maven.modrinth:flashback:${project.flashback_version}"
+        // Flashback publishes the same mod version for multiple Minecraft versions.
+        compileOnly "maven.modrinth:flashback:${project.flashback_version_id}"
+        testImplementation "maven.modrinth:flashback:${project.flashback_version_id}"
     }
 
     testImplementation platform('org.junit:junit-bom:5.13.4')
@@ -58,14 +54,18 @@ dependencies {
 }
 
 processResources {
-    inputs.property 'version', project.version
-    inputs.property 'github_repo', project.github_repo
+    def modMetadata = [
+        version: project.version,
+        github_repo: project.github_repo,
+        minecraft_version: project.minecraft_version,
+        loader_version: project.loader_version,
+        fabric_version: project.fabric_version,
+        flashback_version: project.flashback_version
+    ]
+    inputs.properties modMetadata
 
     filesMatching('fabric.mod.json') {
-        expand(
-            'version': project.version,
-            'github_repo': project.github_repo
-        )
+        expand modMetadata
     }
 }
 
