@@ -93,4 +93,4 @@ jobs:
           game-versions: |
             26.3
           dependencies: |
-            flashback(required){modrinth:A7t2en6T}
+            flashback(required){modrinth:4das1Fjq}

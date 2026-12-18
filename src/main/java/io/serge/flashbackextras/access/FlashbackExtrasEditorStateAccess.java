@@ -5,5 +5,6 @@ import org.jetbrains.annotations.Nullable;
 
 public interface FlashbackExtrasEditorStateAccess {
     @Nullable RealTimeMapping flashbackExtras$getRealTimeMapping();
+    @Nullable RealTimeMapping flashbackExtras$getRealTimeMapping(long stamp);
 }
 

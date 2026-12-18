@@ -17,13 +17,17 @@ public final class AudioTimelineContext {
     private AudioTimelineContext() {
     }
 
-    private record Scope(@Nullable RealTimeMapping mapping) {
+    private record Scope(@Nullable RealTimeMapping mapping, @Nullable EditorScene scene) {
     }
 
     private static final ThreadLocal<Deque<Scope>> CONTEXT = ThreadLocal.withInitial(ArrayDeque::new);
 
     public static void push(@Nullable RealTimeMapping mapping) {
-        CONTEXT.get().push(new Scope(mapping));
+        push(mapping, null);
+    }
+
+    public static void push(@Nullable RealTimeMapping mapping, @Nullable EditorScene scene) {
+        CONTEXT.get().push(new Scope(mapping, scene));
     }
 
     public static void pop() {
@@ -80,6 +84,11 @@ public final class AudioTimelineContext {
     }
 
     public static int resolveKeyframeTick(Keyframe keyframe) {
+        Scope scope = CONTEXT.get().peek();
+        if (scope != null && scope.scene() != null) {
+            return findKeyframeTick(scope.scene(), keyframe);
+        }
+
         EditorState editorState = EditorStateManager.getCurrent();
         if (editorState == null) {
             return -1;
@@ -87,18 +96,20 @@ public final class AudioTimelineContext {
 
         long stamp = editorState.acquireRead();
         try {
-            EditorScene editorScene = editorState.getCurrentScene(stamp);
-            for (KeyframeTrack keyframeTrack : editorScene.keyframeTracks) {
-                for (Map.Entry<Integer, Keyframe> entry : keyframeTrack.keyframesByTick.entrySet()) {
-                    if (entry.getValue() == keyframe) {
-                        return entry.getKey();
-                    }
-                }
-            }
+            return findKeyframeTick(editorState.getCurrentScene(stamp), keyframe);
         } finally {
             editorState.release(stamp);
         }
+    }
 
+    private static int findKeyframeTick(EditorScene scene, Keyframe keyframe) {
+        for (KeyframeTrack keyframeTrack : scene.keyframeTracks) {
+            for (Map.Entry<Integer, Keyframe> entry : keyframeTrack.keyframesByTick.entrySet()) {
+                if (entry.getValue() == keyframe) {
+                    return entry.getKey();
+                }
+            }
+        }
         return -1;
     }
 }
